@@ -1,7 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import Cookies from '../../node_modules/@types/js-cookie';
+import Cookies from 'js-cookie';
 import api from '@/lib/axios';
 import { User, AuthResponse } from '@/types';
 
