@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import Cookies from 'js-cookie';
 import api from '@/lib/axios';
 import { User, AuthResponse } from '@/types';
@@ -20,6 +20,7 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const isLoggingIn = useRef(false);
 
   const fetchUser = useCallback(async () => {
     try {
@@ -28,11 +29,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setIsLoading(false);
         return;
       }
-      const res = await api.get('/auth/me');
+      const res = await api.get('/auth/me', { headers: { Authorization: `Bearer ${token}` } });
       setUser(res.data.data);
     } catch {
-      Cookies.remove('token');
-      setUser(null);
+      // Only clear token if we're not in the middle of a login/register flow
+      if (!isLoggingIn.current) {
+        Cookies.remove('token');
+        Cookies.remove('token', { path: '/' });
+        setUser(null);
+      }
     } finally {
       setIsLoading(false);
     }
@@ -43,21 +48,56 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [fetchUser]);
 
   const login = async (email: string, password: string) => {
-    const res = await api.post<{ success: boolean; data: AuthResponse }>('/auth/login', { email, password });
-    const { token, ...userData } = res.data.data;
-    Cookies.set('token', token, { expires: 7 });
-    setUser(userData as unknown as User);
+    isLoggingIn.current = true;
+    setIsLoading(true);
+    try {
+      const res = await api.post<{ success: boolean; data: AuthResponse }>('/auth/login', { email, password });
+      const { token } = res.data.data;
+      Cookies.set('token', token, { expires: 7, path: '/' });
+
+      // Fetch the full user profile so we have complete data (savedJobs, timestamps, etc.)
+      try {
+        const meRes = await api.get('/auth/me', { headers: { Authorization: `Bearer ${token}` } });
+        setUser(meRes.data.data);
+      } catch (err) {
+        Cookies.remove('token');
+        Cookies.remove('token', { path: '/' });
+        setUser(null);
+        throw err;
+      }
+    } finally {
+      isLoggingIn.current = false;
+      setIsLoading(false);
+    }
   };
 
   const register = async (name: string, email: string, password: string, role: string) => {
-    const res = await api.post<{ success: boolean; data: AuthResponse }>('/auth/register', { name, email, password, role });
-    const { token, ...userData } = res.data.data;
-    Cookies.set('token', token, { expires: 7 });
-    setUser(userData as unknown as User);
+    isLoggingIn.current = true;
+    setIsLoading(true);
+    try {
+      const res = await api.post<{ success: boolean; data: AuthResponse }>('/auth/register', { name, email, password, role });
+      const { token } = res.data.data;
+      Cookies.set('token', token, { expires: 7, path: '/' });
+
+      // Fetch the full user profile
+      try {
+        const meRes = await api.get('/auth/me', { headers: { Authorization: `Bearer ${token}` } });
+        setUser(meRes.data.data);
+      } catch (err) {
+        Cookies.remove('token');
+        Cookies.remove('token', { path: '/' });
+        setUser(null);
+        throw err;
+      }
+    } finally {
+      isLoggingIn.current = false;
+      setIsLoading(false);
+    }
   };
 
   const logout = () => {
     Cookies.remove('token');
+    Cookies.remove('token', { path: '/' });
     setUser(null);
     window.location.href = '/';
   };
